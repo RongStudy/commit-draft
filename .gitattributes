@@ -1,0 +1,2 @@
+*.go text eol=lf
+/src/prompt.txt text eol=lf

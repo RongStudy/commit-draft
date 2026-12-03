@@ -1,0 +1,10 @@
+/dist/
+/macOS/ai-commit
+/macOS/config.json
+/Windows/ai-commit.exe
+/Windows/ai-commit-arm64.exe
+/Windows/config.json
+/src/ai-commit
+/src/ai-commit*.exe
+/src/config.json
+/config.json

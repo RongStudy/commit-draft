@@ -1,0 +1,100 @@
+name: Build and check
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }} / ${{ matrix.goarch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos
+            runner: macos-15
+            goos: darwin
+            goarch: arm64
+            binary: ai-commit
+            extension: tar.gz
+          - platform: macos
+            runner: macos-15-intel
+            goos: darwin
+            goarch: amd64
+            binary: ai-commit
+            extension: tar.gz
+          - platform: windows
+            runner: windows-11-arm
+            goos: windows
+            goarch: arm64
+            binary: ai-commit-arm64.exe
+            extension: zip
+          - platform: windows
+            runner: windows-2025
+            goos: windows
+            goarch: amd64
+            binary: ai-commit.exe
+            extension: zip
+    env:
+      CGO_ENABLED: '0'
+      ARCHIVE: sourcetree-ai-commit-${{ matrix.platform }}-${{ matrix.goarch }}.${{ matrix.extension }}
+    defaults:
+      run:
+        working-directory: src
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+          cache: false
+
+      - name: Check Go code and imports
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          working-directory: src
+
+      - name: Run tests
+        run: go test ./...
+
+      - name: Build executable
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: go build -trimpath -o ${{ matrix.binary }} .
+
+      - name: Smoke test executable
+        run: ./${{ matrix.binary }} --help
+
+      - name: Package macOS executable
+        if: matrix.goos == 'darwin'
+        shell: bash
+        run: |
+          mkdir -p ../dist/package
+          cp ai-commit ../dist/package/
+          cp ../config.example.json ../dist/package/config.json
+          tar -czf "../dist/$ARCHIVE" -C ../dist/package ai-commit config.json
+
+      - name: Package Windows executable
+        if: matrix.goos == 'windows'
+        shell: pwsh
+        env:
+          BINARY: ${{ matrix.binary }}
+        run: |
+          New-Item -ItemType Directory -Path ../dist/package -Force | Out-Null
+          Copy-Item -LiteralPath $env:BINARY -Destination ../dist/package/
+          Copy-Item -LiteralPath ../config.example.json -Destination ../dist/package/config.json
+          Compress-Archive -Path ../dist/package/* -DestinationPath "../dist/$env:ARCHIVE"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/${{ env.ARCHIVE }}
+          archive: false
+          if-no-files-found: error
