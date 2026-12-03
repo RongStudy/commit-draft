@@ -51,7 +51,7 @@ When building from source, copy `config.example.json` beside the executable as `
 
 1. Open your repository, go to **File Status**, and move the changes you want to commit into **Staged files**.
 2. Choose **Actions → Custom Actions → Generate commit message**. Sourcetree runs the tool in the current repository.
-3. When the output says `文案已复制到剪贴板。` (copied to clipboard), paste into the commit field with **⌘V** on macOS or **Ctrl+V** on Windows. Review the draft and click **Commit** when ready.
+3. When CommitDraft confirms it copied the message to the clipboard, paste into the commit field with **⌘V** on macOS or **Ctrl+V** on Windows. Review the draft and click **Commit** when ready.
 
 ### Troubleshooting
 
@@ -66,7 +66,7 @@ When building from source, copy `config.example.json` beside the executable as `
 
 Run `git add` to stage the changes. From the repository, run `ai-commit --print` if the executable is on your `PATH`, or run it by its full path. On Windows, use `ai-commit.exe --print` or `ai-commit-arm64.exe --print`.
 
-Use `--repo "/path/to/repo"` to run from a different directory, `--language en` to override the configured language, or `--config "/path/to/config.json"` to choose a different configuration file. Omit `--print` to copy the draft to the clipboard.
+Use `--repo "/path/to/repo"` to run from a different directory, `--language en` to override the configured language for this run, or `--config "/path/to/config.json"` to choose a different configuration file. Omit `--print` to copy the draft to the clipboard.
 
 ## API settings
 
@@ -82,7 +82,7 @@ For native Claude, use `https://api.anthropic.com/v1/messages` or your gateway's
 
 | Setting | Behavior |
 | --- | --- |
-| `language` | Defaults to `zh-CN`. Accepts a language code or name, such as `en`, `zh-TW`, `ja`, or `English`. [Common language codes](README.zh-CN.md#常用语言代码) |
+| `language` | Language for the draft and tool messages. Defaults to `zh-CN`. Accepts a language code or name, such as `en`, `zh-TW`, `ja`, or `English`. [Common language codes](README.zh-CN.md#常用语言代码) |
 | `reasoning_effort` | Leave blank to use the model's default. Use a value your model supports. |
 | `stream` | Set to `true` for Responses gateways that require SSE. Defaults to `false`. The draft is copied or printed when the stream completes. |
 | `claude_adaptive_thinking` | Set to `true` if your Anthropic Messages model supports adaptive thinking. |
@@ -91,11 +91,17 @@ For native Claude, use `https://api.anthropic.com/v1/messages` or your gateway's
 | `git_path` | Absolute path to the Git executable. CommitDraft normally finds system Git or Sourcetree's bundled Git. |
 | `prompt_file` | Path to a custom UTF-8 prompt. Relative paths are resolved from the directory containing `config.json`. |
 
+Help, warnings, and errors are available in Simplified Chinese, Traditional Chinese, and English. For other draft languages, CommitDraft displays tool messages in English. If the configuration cannot be read, the tool uses `--language` when provided and Simplified Chinese otherwise.
+
 CommitDraft sends the staged diff to the configured API. For large changes, it sends the change summary and part of the patch. Keep API keys out of version control.
+
+Use HTTPS for remote APIs. HTTP remains available for local proxies and trusted private networks. CommitDraft warns on stderr before an HTTP request because the API key and staged diff travel without encryption.
+
+For an unsuccessful HTTP response, CommitDraft shows the status and a short explanation when it recognizes the provider's error code or type. Unknown errors receive a status-based hint. The raw response body stays out of the output.
 
 ## Use your own prompt
 
-Set `"prompt_file": "team-prompt.txt"` and put the file beside `config.json`. An absolute path also works. CommitDraft uses the file's contents as the complete system prompt when it can read non-empty UTF-8 text. It uses its embedded Conventional Commits prompt for an empty setting or an unavailable or empty file.
+Set `"prompt_file": "team-prompt.txt"` and put the file beside `config.json`. An absolute path also works. CommitDraft uses the file's contents as the complete system prompt when it can read non-empty UTF-8 text. If the configured file is missing, unreadable, empty, or invalid UTF-8, it warns on stderr and falls back to its embedded Conventional Commits prompt. Leave the setting blank to use the embedded prompt by default.
 
 The model receives the requested language on the `Commit message language:` line and the staged patch under the `Staged Git diff:` heading. A custom prompt can refer to those fields.
 

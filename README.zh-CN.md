@@ -51,7 +51,7 @@ CommitDraft 根据 Git 暂存区的改动起草提交文案。你可以通过 So
 
 1. 打开目标仓库，进入 **文件状态（File Status）**，把本次要提交的改动加入 **已暂存文件（Staged files）**。
 2. 选择 **操作（Actions）→ 自定义操作（Custom Actions）→ 生成提交文案**。Sourcetree 会在当前仓库目录运行工具。
-3. 看到 `文案已复制到剪贴板。` 后，到提交框粘贴。macOS 按 **⌘V**，Windows 按 **Ctrl+V**。检查或编辑文案后，点击 **提交（Commit）**。
+3. 看到文案已复制到剪贴板的提示后，到提交框粘贴。macOS 按 **⌘V**，Windows 按 **Ctrl+V**。检查或编辑文案后，点击 **提交（Commit）**。
 
 ### 常见问题
 
@@ -82,7 +82,7 @@ CommitDraft 根据 Git 暂存区的改动起草提交文案。你可以通过 So
 
 | 配置项 | 用途 |
 | --- | --- |
-| `language` | 默认是 `zh-CN`，支持语言代码和语言名称，如 `en`、`zh-TW`、`ja` 或 `English`。 |
+| `language` | 提交文案和工具提示的语言，默认是 `zh-CN`。支持语言代码和语言名称，如 `en`、`zh-TW`、`ja` 或 `English`。 |
 | `reasoning_effort` | 留空使用模型默认值。自定义时填写模型支持的值。 |
 | `stream` | Responses 网关要求 SSE 时设为 `true`，默认 `false`。工具等流式响应完成后，再复制或打印文案。 |
 | `claude_adaptive_thinking` | 所用 Anthropic Messages 模型支持自适应思考时，可设为 `true`。 |
@@ -91,7 +91,13 @@ CommitDraft 根据 Git 暂存区的改动起草提交文案。你可以通过 So
 | `git_path` | Git 可执行文件的绝对路径。通常能自动找到系统 Git 或 Sourcetree 内置 Git。 |
 | `prompt_file` | 自定义 UTF-8 提示词文件的路径。相对路径以 `config.json` 所在目录为准。 |
 
+帮助、警告和错误提示支持简体中文、繁体中文和英文。选择其他语言时，提交文案仍按所选语言生成，工具提示使用英文。读取不到配置时，工具提示优先使用 `--language` 指定的语言，默认使用简体中文。
+
 工具会把暂存差异发到配置的 API。改动较大时会发送变更统计和部分补丁。请把含有 API Key 的配置留在本机。
+
+远端 API 建议使用 HTTPS。HTTP 仍可用于本机代理和可信内网。发起 HTTP 请求前，工具会在 stderr 提醒 API Key 和暂存差异将以明文传输。
+
+API 返回失败状态时，工具会展示 HTTP 状态码，并根据识别到的服务商错误码或类型给出简短说明。无法识别时会给出对应状态码的排查提示。原始响应正文不会输出。
 
 ### 常用语言代码
 
@@ -110,7 +116,7 @@ CommitDraft 根据 Git 暂存区的改动起草提交文案。你可以通过 So
 
 ## 使用自己的提示词
 
-在配置里填写 `"prompt_file": "team-prompt.txt"`，然后把该文件放到配置旁，也可以填写绝对路径。文件可读且包含非空 UTF-8 文本时，工具完整采用该文件作为系统提示词。配置留空、文件不可用或内容为空时，使用二进制内嵌的 Conventional Commits 提示词。
+在配置里填写 `"prompt_file": "team-prompt.txt"`，然后把该文件放到配置旁，也可以填写绝对路径。文件可读且包含非空 UTF-8 文本时，工具完整采用该文件作为系统提示词。如果指定的文件不存在、无法读取、为空或 UTF-8 编码无效，工具会在 stderr 提示原因，并回退到二进制内嵌的 Conventional Commits 提示词。配置留空时直接使用内嵌提示词。
 
 输出语言通过 `Commit message language:` 首行传递，暂存差异在 `Staged Git diff:` 标题下。自定义提示词可以引用这两项信息。
 

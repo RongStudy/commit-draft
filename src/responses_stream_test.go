@@ -58,7 +58,7 @@ func TestReadResponsesStreamCompletion(t *testing.T) {
 		{"size limit", strings.Repeat(":"+strings.Repeat("x", 1022)+"\n", maxResponseBytes/1024+1) + completed, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			reply, err := readResponsesStream(strings.NewReader(tt.events))
+			reply, err := readResponsesStream(strings.NewReader(tt.events), simplifiedChinese)
 			if tt.want == "" {
 				if err == nil {
 					t.Fatal("expected a stream error")
@@ -68,7 +68,7 @@ func TestReadResponsesStreamCompletion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := parseAPIReply(apiResponses, reply, false)
+			got, err := parseAPIReply(apiResponses, reply, false, simplifiedChinese)
 			if err != nil || got != tt.want {
 				t.Fatalf("parseAPIReply = %q, %v. Want %q", got, err, tt.want)
 			}

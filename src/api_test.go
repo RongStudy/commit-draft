@@ -81,7 +81,7 @@ func TestGenerateSeparatesInstructionsFromStagedDiff(t *testing.T) {
 
 func TestParseMessageRejectsEmptyDiffSentinel(t *testing.T) {
 	for _, output := range []string{"chore: no staged changes", "```text\r\nchore: no staged changes\r\n```"} {
-		if message, err := parseMessage(apiResponses, apiReply{OutputText: output}, true); message != "" || err == nil {
+		if message, err := parseMessage(apiResponses, apiReply{OutputText: output}, true, simplifiedChinese); message != "" || err == nil {
 			t.Errorf("parseMessage(%q) = %q, %v. Want an error and no message", output, message, err)
 		}
 	}
@@ -96,7 +96,7 @@ func TestParseMessageCompletesBreakingHeaderFromFooter(t *testing.T) {
 		{"docs: explain BREAKING CHANGE: footers", "docs: explain BREAKING CHANGE: footers"},
 		{"fix: remove fallback", "fix: remove fallback"},
 	} {
-		if message, err := parseMessage(apiResponses, apiReply{OutputText: test.input}, true); message != test.want || err != nil {
+		if message, err := parseMessage(apiResponses, apiReply{OutputText: test.input}, true, simplifiedChinese); message != test.want || err != nil {
 			t.Errorf("parseMessage(%q) = %q, %v. Want %q", test.input, message, err, test.want)
 		}
 	}
@@ -162,9 +162,57 @@ func TestLoadPromptFallsBackToDefault(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, path := range []string{"", dir, filepath.Join(dir, "blank.txt"), filepath.Join(dir, "invalid.txt"), filepath.Join(dir, "missing.txt")} {
-		if text, useDefault := loadPrompt(path); text != commitPrompt || !useDefault {
-			t.Errorf("loadPrompt(%q) = %q, %v. Want the default prompt", path, text, useDefault)
+	if text, err := loadPrompt("", simplifiedChinese); text != commitPrompt || err != nil {
+		t.Fatal("an unset prompt should use the default without a warning")
+	}
+	for path, reason := range map[string]string{
+		dir:                               "无法读取",
+		filepath.Join(dir, "blank.txt"):   "内容为空",
+		filepath.Join(dir, "invalid.txt"): "不是有效的 UTF-8",
+		filepath.Join(dir, "missing.txt"): "不存在",
+	} {
+		if text, err := loadPrompt(path, simplifiedChinese); text != commitPrompt || err == nil || !strings.Contains(err.Error(), reason) {
+			t.Errorf("loadPrompt(%q) returned %v, want the default prompt and %q", path, err, reason)
 		}
+	}
+}
+
+func TestGenerateAPIErrorDiagnostics(t *testing.T) {
+	const key = "fixture-api-key"
+	const diff = "fixture-private-diff"
+	const header = "Authorization: Bearer " + key
+	unsafe := header + " diff --git " + diff
+	for _, tt := range []struct {
+		name, body, want string
+		status           int
+	}{
+		{"OpenAI quota", `{"error":{"code":"insufficient_quota","message":` + fmt.Sprintf("%q", unsafe) + `}}`, "HTTP 429。账户额度不足", 429},
+		{"Anthropic permissions", `{"type":"error","error":{"type":"permission_error","message":` + fmt.Sprintf("%q", unsafe) + `}}`, "HTTP 403。当前凭据没有访问", 403},
+		{"unknown code", `{"error":{"code":` + fmt.Sprintf("%q", unsafe) + `}}`, "HTTP 400。请检查", 400},
+		{"HTML error", "<html>" + unsafe + "</html>", "HTTP 502。请检查", 502},
+		{"oversized error", `{"error":{"code":"insufficient_quota"}}` + strings.Repeat(" ", maxErrorBodyBytes), "HTTP 429。请求受限", 429},
+		{"empty body", " \r\n", "API 返回了空响应", 200},
+		{"empty JSON", "{}", "API 未返回可用的提交文案", 200},
+		{"oversized success", strings.Repeat("x", maxResponseBytes+1), "API 响应过大", 200},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				// The client can stop reading as soon as the length limit is reached.
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer server.Close()
+
+			cfg := config{APIURL: server.URL, APIType: apiResponses, APIKey: key}
+			message, err := generate(context.Background(), cfg, diff, false)
+			if message != "" || err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("generate = %q, %v, want error containing %q", message, err, tt.want)
+			}
+			for _, token := range []string{key, diff, "Authorization", "diff --git"} {
+				if strings.Contains(err.Error(), token) {
+					t.Errorf("error leaked request data: %q", token)
+				}
+			}
+		})
 	}
 }

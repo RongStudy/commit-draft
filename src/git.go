@@ -28,8 +28,8 @@ func (b *diffBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func stagedDiff(ctx context.Context, repo, customGit string) (string, bool, error) {
-	git, err := findGit(customGit)
+func stagedDiff(ctx context.Context, repo, customGit string, l locale) (string, bool, error) {
+	git, err := findGit(customGit, l)
 	if err != nil {
 		return "", false, err
 	}
@@ -44,24 +44,24 @@ func stagedDiff(ctx context.Context, repo, customGit string) (string, bool, erro
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return "", false, errors.New("读取暂存改动超时")
+			return "", false, errors.New(l.text(msgGitTimeout))
 		}
 		detail := strings.TrimSpace(stderr.String())
 		if detail != "" {
-			return "", false, fmt.Errorf("读取暂存改动失败：%s", detail)
+			return "", false, fmt.Errorf(l.text(msgGitDetail), detail)
 		}
-		return "", false, fmt.Errorf("读取暂存改动失败：%w", err)
+		return "", false, fmt.Errorf(l.text(msgGitError), err)
 	}
 	if diff.buffer.Len() == 0 {
-		return "", false, errors.New("没有已暂存的改动，请暂存文件后重试")
+		return "", false, errors.New(l.text(msgGitEmpty))
 	}
 	return strings.ToValidUTF8(diff.buffer.String(), "�"), diff.truncated, nil
 }
 
-func findGit(customGit string) (string, error) {
+func findGit(customGit string, l locale) (string, error) {
 	if customGit != "" {
 		if !filepath.IsAbs(customGit) {
-			return "", errors.New("git_path 应填写 Git 可执行文件的绝对路径")
+			return "", errors.New(l.text(msgGitPath))
 		}
 		return customGit, nil
 	}
@@ -73,5 +73,5 @@ func findGit(customGit string) (string, error) {
 			return path, nil
 		}
 	}
-	return "", errors.New("找不到 Git，请在 config.json 的 git_path 中填写 Git 可执行文件路径")
+	return "", errors.New(l.text(msgGitMissing))
 }

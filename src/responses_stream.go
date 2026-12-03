@@ -22,7 +22,7 @@ type responseStreamEvent struct {
 
 type responseTextIndex struct{ output, content int }
 
-func readResponsesStream(body io.Reader) (apiReply, error) {
+func readResponsesStream(body io.Reader, l locale) (apiReply, error) {
 	limited := &io.LimitedReader{R: body, N: maxResponseBytes + 1}
 	scanner := bufio.NewScanner(limited)
 	scanner.Buffer(make([]byte, 4096), maxResponseBytes+1)
@@ -31,7 +31,7 @@ func readResponsesStream(body io.Reader) (apiReply, error) {
 	var data []string
 	for scanner.Scan() {
 		if limited.N == 0 {
-			return apiReply{}, errors.New("API 流式响应过大")
+			return apiReply{}, errors.New(l.text(msgStreamTooLarge))
 		}
 		line := scanner.Text()
 		if line != "" {
@@ -56,7 +56,7 @@ func readResponsesStream(body io.Reader) (apiReply, error) {
 		}
 		var event responseStreamEvent
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
-			return apiReply{}, errors.New("API 流式响应事件格式有误")
+			return apiReply{}, errors.New(l.text(msgStreamFormat))
 		}
 		if event.Type == "" {
 			event.Type = name
@@ -83,20 +83,20 @@ func readResponsesStream(body io.Reader) (apiReply, error) {
 			}
 			return reply, nil
 		case "response.failed", "response.incomplete", "error":
-			return apiReply{}, errors.New("API 流式响应未生成完整文案")
+			return apiReply{}, errors.New(l.text(msgStreamIncomplete))
 		}
 	}
 
 	if limited.N == 0 {
-		return apiReply{}, errors.New("API 流式响应过大")
+		return apiReply{}, errors.New(l.text(msgStreamTooLarge))
 	}
 	if err := scanner.Err(); err != nil {
 		if os.IsTimeout(err) {
-			return apiReply{}, errors.New("读取 API 流式响应超时")
+			return apiReply{}, errors.New(l.text(msgStreamTimeout))
 		}
-		return apiReply{}, errors.New("读取 API 流式响应失败")
+		return apiReply{}, errors.New(l.text(msgStreamRead))
 	}
-	return apiReply{}, errors.New("API 流式响应提前结束，未收到 response.completed")
+	return apiReply{}, errors.New(l.text(msgStreamEOF))
 }
 
 func joinResponseText(textParts map[responseTextIndex]*strings.Builder) string {

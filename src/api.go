@@ -24,6 +24,7 @@ var commitPrompt string
 var conventionalHeaderWithoutBang = regexp.MustCompile(`^[a-z]+(?:\([^\r\n()]+\))?: `)
 
 const maxResponseBytes = 4 << 20
+const maxErrorBodyBytes = 16 << 10
 
 type apiMessage struct {
 	Role    string `json:"role"`
@@ -52,7 +53,12 @@ type apiReply struct {
 }
 
 func generate(ctx context.Context, cfg config, diff string, truncated bool) (string, error) {
-	prompt, defaultPrompt := loadPrompt(cfg.PromptFile)
+	l := localeFor(cfg.Language)
+	prompt, promptErr := loadPrompt(cfg.PromptFile, l)
+	if promptErr != nil {
+		fmt.Fprintln(os.Stderr, fmt.Sprintf(l.text(msgPromptFallback), cfg.PromptFile, promptErr))
+	}
+	defaultPrompt := cfg.PromptFile == "" || promptErr != nil
 
 	var input strings.Builder
 	fmt.Fprintln(&input, "Commit message language:", cfg.Language)
@@ -64,11 +70,11 @@ func generate(ctx context.Context, cfg config, diff string, truncated bool) (str
 
 	params, err := json.Marshal(requestPayload(cfg, prompt, input.String()))
 	if err != nil {
-		return "", fmt.Errorf("无法准备 API 请求：%w", err)
+		return "", fmt.Errorf(l.text(msgPrepareRequest), err)
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.APIURL, bytes.NewReader(params))
 	if err != nil {
-		return "", errors.New("无法创建 API 请求，请检查 api_url")
+		return "", errors.New(l.text(msgCreateRequest))
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
@@ -85,6 +91,9 @@ func generate(ctx context.Context, cfg config, diff string, truncated bool) (str
 			request.Header.Set("Authorization", "Bearer "+cfg.APIKey)
 		}
 	}
+	if request.URL.Scheme == "http" {
+		fmt.Fprintln(os.Stderr, l.text(msgHTTPWarning))
+	}
 	client := &http.Client{
 		Timeout: 100 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
@@ -95,61 +104,76 @@ func generate(ctx context.Context, cfg config, diff string, truncated bool) (str
 	if err != nil {
 		var requestError *url.Error
 		if errors.As(err, &requestError) && requestError.Timeout() {
-			return "", errors.New("API 请求超时")
+			return "", errors.New(l.text(msgAPITimeout))
 		}
-		return "", errors.New("无法连接 API，请检查 api_url 和网络")
+		return "", errors.New(l.text(msgAPIConnection))
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return "", apiStatusError(response.StatusCode)
+		return "", apiStatusError(response.StatusCode, readAPIErrorSummary(response.Body, l), l)
 	}
 
 	contentType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if contentType == "text/event-stream" && cfg.APIType == apiResponses {
-		reply, err := readResponsesStream(response.Body)
+		reply, err := readResponsesStream(response.Body, l)
 		if err != nil {
 			return "", err
 		}
-		return parseAPIReply(cfg.APIType, reply, defaultPrompt)
+		return parseAPIReply(cfg.APIType, reply, defaultPrompt, l)
 	}
 	if contentType == "text/html" {
-		return "", errors.New("API 返回了 HTML 页面，请检查 api_url 是否填写了完整的接口地址")
+		return "", errors.New(l.text(msgAPIHTML))
 	}
 
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if err != nil {
-		return "", errors.New("读取 API 响应失败")
+		return "", errors.New(l.text(msgAPIRead))
 	}
 	if len(body) > maxResponseBytes {
-		return "", errors.New("API 响应过大")
+		return "", errors.New(l.text(msgAPITooLarge))
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return "", errors.New(l.text(msgAPIEmpty))
 	}
 	var reply apiReply
 	if err := json.Unmarshal(body, &reply); err != nil {
-		return "", errors.New("API 响应格式有误，请检查 api_type 和 api_url")
+		return "", errors.New(l.text(msgAPIFormat))
 	}
-	return parseAPIReply(cfg.APIType, reply, defaultPrompt)
+	return parseAPIReply(cfg.APIType, reply, defaultPrompt, l)
 }
 
-func parseAPIReply(apiType string, reply apiReply, defaultPrompt bool) (string, error) {
+func parseAPIReply(apiType string, reply apiReply, defaultPrompt bool, l locale) (string, error) {
 	if len(reply.Error) > 0 && string(reply.Error) != "null" {
-		return "", errors.New("API 返回错误，请检查模型和 reasoning_effort 配置")
+		var fields apiErrorFields
+		if json.Unmarshal(reply.Error, &fields) == nil {
+			if summary := fields.summary(l); summary != "" {
+				return "", fmt.Errorf(l.text(msgAPIErrorSummary), summary)
+			}
+		}
+		return "", errors.New(l.text(msgAPIError))
 	}
-	return parseMessage(apiType, reply, defaultPrompt)
+	return parseMessage(apiType, reply, defaultPrompt, l)
 }
 
-func loadPrompt(path string) (prompt string, defaultPrompt bool) {
+func loadPrompt(path string, l locale) (string, error) {
 	if path == "" {
-		return commitPrompt, true
+		return commitPrompt, nil
 	}
 	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return commitPrompt, errors.New(l.text(msgPromptMissing))
+	}
 	if err != nil {
-		return commitPrompt, true
+		return commitPrompt, errors.New(l.text(msgPromptUnreadable))
 	}
-	prompt = strings.TrimPrefix(string(data), "\uFEFF")
-	if !utf8.ValidString(prompt) || strings.TrimSpace(prompt) == "" {
-		return commitPrompt, true
+	prompt := strings.TrimPrefix(string(data), "\uFEFF")
+	if !utf8.ValidString(prompt) {
+		return commitPrompt, errors.New(l.text(msgPromptEncoding))
 	}
-	return prompt, false
+	if strings.TrimSpace(prompt) == "" {
+		return commitPrompt, errors.New(l.text(msgPromptEmpty))
+	}
+	return prompt, nil
 }
 
 func requestPayload(cfg config, prompt, input string) map[string]any {
@@ -185,29 +209,81 @@ func requestPayload(cfg config, prompt, input string) map[string]any {
 	return request
 }
 
-func apiStatusError(code int) error {
+type apiErrorFields struct {
+	Code string `json:"code"`
+	Type string `json:"type"`
+}
+
+func readAPIErrorSummary(body io.Reader, l locale) string {
+	data, err := io.ReadAll(io.LimitReader(body, maxErrorBodyBytes+1))
+	if err != nil || len(data) > maxErrorBodyBytes {
+		return ""
+	}
+	var payload struct {
+		apiErrorFields
+		Error apiErrorFields `json:"error"`
+	}
+	if json.Unmarshal(data, &payload) != nil {
+		return ""
+	}
+	if summary := payload.Error.summary(l); summary != "" {
+		return summary
+	}
+	return payload.summary(l)
+}
+
+func (fields apiErrorFields) summary(l locale) string {
+	// Provider messages and unknown codes can echo request headers or Git data.
+	// Only render fixed text for recognized structured error codes and types.
+	for _, value := range []string{fields.Code, fields.Type} {
+		switch value {
+		case "insufficient_quota", "quota_exceeded", "billing_hard_limit_reached":
+			return l.text(msgQuota)
+		case "rate_limit_exceeded", "rate_limit_error":
+			return l.text(msgRateLimit)
+		case "model_not_found":
+			return l.text(msgModelNotFound)
+		case "permission_denied", "permission_error", "insufficient_permissions":
+			return l.text(msgPermission)
+		case "invalid_api_key", "authentication_error":
+			return l.text(msgAuthError)
+		case "unsupported_parameter", "unsupported_value":
+			return l.text(msgUnsupportedParam)
+		case "context_length_exceeded":
+			return l.text(msgContextLimit)
+		case "overloaded_error":
+			return l.text(msgOverload)
+		}
+	}
+	return ""
+}
+
+func apiStatusError(code int, summary string, l locale) error {
+	if summary != "" {
+		return fmt.Errorf(l.text(msgHTTPStatus), code, summary)
+	}
 	var detail string
 	switch code {
 	case 400, 422:
-		detail = "请检查推理力度和接口类型是否受所选模型支持"
+		detail = l.text(msgCheckEffort)
 	case 401, 403:
-		detail = "请检查 API Key、认证方式和模型权限"
+		detail = l.text(msgCheckAuth)
 	case 404:
-		detail = "请检查完整的 API 地址和模型 ID"
+		detail = l.text(msgCheckModel)
 	case 429:
-		detail = "请求受限，请检查服务商的额度或稍后重试"
+		detail = l.text(msgCheckQuota)
 	default:
-		detail = "请检查 API 地址和服务状态"
+		detail = l.text(msgCheckService)
 	}
-	return fmt.Errorf("API 返回 HTTP %d。%s", code, detail)
+	return fmt.Errorf(l.text(msgHTTPStatus), code, detail)
 }
 
-func parseMessage(apiType string, reply apiReply, defaultPrompt bool) (string, error) {
+func parseMessage(apiType string, reply apiReply, defaultPrompt bool, l locale) (string, error) {
 	var text string
 	switch apiType {
 	case apiResponses:
 		if reply.Status != "" && reply.Status != "completed" {
-			return "", errors.New("API 未生成完整文案")
+			return "", errors.New(l.text(msgAPIIncomplete))
 		}
 		var parts []string
 		for _, item := range reply.Output {
@@ -223,31 +299,31 @@ func parseMessage(apiType string, reply apiReply, defaultPrompt bool) (string, e
 		if len(reply.Choices) != 0 {
 			choice := reply.Choices[0]
 			if choice.FinishReason == "length" || choice.FinishReason == "content_filter" {
-				return "", errors.New("API 未生成完整文案")
+				return "", errors.New(l.text(msgAPIIncomplete))
 			}
 			text = choice.Message.Content
 		}
 	case apiAnthropic:
 		if reply.StopReason == "max_tokens" || reply.StopReason == "refusal" {
-			return "", errors.New("API 未生成完整文案")
+			return "", errors.New(l.text(msgAPIIncomplete))
 		}
 		text = strings.Join(appendText(nil, reply.Content, "text"), "\n")
 	}
 	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
 	if defaultPrompt {
-		return normalizeDefaultMessage(text)
+		return normalizeDefaultMessage(text, l)
 	}
-	return validateMessage(text)
+	return validateMessage(text, l)
 }
 
-func normalizeDefaultMessage(text string) (string, error) {
+func normalizeDefaultMessage(text string, l locale) (string, error) {
 	lines := strings.Split(text, "\n")
 	const fence = "```"
 	if len(lines) > 2 && strings.HasPrefix(lines[0], fence) && lines[len(lines)-1] == fence {
 		text = strings.TrimSpace(strings.Join(lines[1:len(lines)-1], "\n"))
 	}
 	if text == "chore: no staged changes" {
-		return "", errors.New("API 未根据暂存改动生成提交文案")
+		return "", errors.New(l.text(msgAPIMissingDiff))
 	}
 	const breakingFooter = "\n\nBREAKING CHANGE: "
 	if _, description, found := strings.Cut(text, breakingFooter); found && strings.TrimSpace(description) != "" {
@@ -256,12 +332,12 @@ func normalizeDefaultMessage(text string) (string, error) {
 			text = text[:beforeColon] + "!" + text[beforeColon:]
 		}
 	}
-	return validateMessage(text)
+	return validateMessage(text, l)
 }
 
-func validateMessage(text string) (string, error) {
+func validateMessage(text string, l locale) (string, error) {
 	if text == "" || strings.ContainsRune(text, 0) {
-		return "", errors.New("API 未返回可用的提交文案")
+		return "", errors.New(l.text(msgAPINoMessage))
 	}
 	return text, nil
 }
