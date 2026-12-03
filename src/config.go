@@ -25,6 +25,7 @@ type config struct {
 	APIKeyEnv              string `json:"api_key_env"`
 	AuthType               string `json:"auth_type"`
 	Model                  string `json:"model"`
+	Stream                 bool   `json:"stream"`
 	ReasoningEffort        string `json:"reasoning_effort"`
 	Language               string `json:"language"`
 	PromptFile             string `json:"prompt_file"`
@@ -97,6 +98,9 @@ func readConfig(path string) (config, error) {
 		}
 	default:
 		return cfg, errors.New("api_type 可选 responses、chat_completions 或 anthropic_messages")
+	}
+	if cfg.Stream && cfg.APIType != apiResponses {
+		return cfg, errors.New("stream: true 仅支持 responses 接口")
 	}
 	endpoint, err := url.Parse(cfg.APIURL)
 	if err != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Fragment != "" ||

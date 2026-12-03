@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -21,6 +22,8 @@ import (
 var commitPrompt string
 
 var conventionalHeaderWithoutBang = regexp.MustCompile(`^[a-z]+(?:\([^\r\n()]+\))?: `)
+
+const maxResponseBytes = 4 << 20
 
 type apiMessage struct {
 	Role    string `json:"role"`
@@ -69,6 +72,9 @@ func generate(ctx context.Context, cfg config, diff string, truncated bool) (str
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
+	if cfg.Stream {
+		request.Header.Set("Accept", "text/event-stream, application/json")
+	}
 	if cfg.APIType == apiAnthropic {
 		request.Header.Set("anthropic-version", "2023-06-01")
 	}
@@ -98,7 +104,18 @@ func generate(ctx context.Context, cfg config, diff string, truncated bool) (str
 		return "", apiStatusError(response.StatusCode)
 	}
 
-	const maxResponseBytes = 4 << 20
+	contentType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if contentType == "text/event-stream" && cfg.APIType == apiResponses {
+		reply, err := readResponsesStream(response.Body)
+		if err != nil {
+			return "", err
+		}
+		return parseAPIReply(cfg.APIType, reply, defaultPrompt)
+	}
+	if contentType == "text/html" {
+		return "", errors.New("API 返回了 HTML 页面，请检查 api_url 是否填写了完整的接口地址")
+	}
+
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if err != nil {
 		return "", errors.New("读取 API 响应失败")
@@ -110,10 +127,14 @@ func generate(ctx context.Context, cfg config, diff string, truncated bool) (str
 	if err := json.Unmarshal(body, &reply); err != nil {
 		return "", errors.New("API 响应格式有误，请检查 api_type 和 api_url")
 	}
+	return parseAPIReply(cfg.APIType, reply, defaultPrompt)
+}
+
+func parseAPIReply(apiType string, reply apiReply, defaultPrompt bool) (string, error) {
 	if len(reply.Error) > 0 && string(reply.Error) != "null" {
 		return "", errors.New("API 返回错误，请检查模型和 reasoning_effort 配置")
 	}
-	return parseMessage(cfg.APIType, reply, defaultPrompt)
+	return parseMessage(apiType, reply, defaultPrompt)
 }
 
 func loadPrompt(path string) (prompt string, defaultPrompt bool) {
@@ -135,6 +156,7 @@ func requestPayload(cfg config, prompt, input string) map[string]any {
 	request := map[string]any{"model": cfg.Model, "stream": false}
 	switch cfg.APIType {
 	case apiResponses:
+		request["stream"] = cfg.Stream
 		request["instructions"] = prompt
 		request["input"] = input
 		request["store"] = false

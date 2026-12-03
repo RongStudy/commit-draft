@@ -1,88 +1,109 @@
-# Sourcetree AI 提交文案
+# CommitDraft
 
-`ai-commit` 从 Git 暂存区读取改动并生成提交文案，可在 Sourcetree 里调用，也可独立在终端使用。
+[简体中文](README.zh-CN.md)
 
-## 安装与配置
+CommitDraft drafts a Git commit message from your staged changes. Run it as a Sourcetree custom action to copy the draft to your clipboard, or use it from a terminal.
 
-在 GitHub 的 **Actions → Build and check** 中打开一次成功运行，从 **Artifacts** 下载对应系统和架构的压缩包。`arm64` 适用于 Apple 芯片和 Windows on ARM，`amd64` 适用于 64 位 Intel 或 AMD 处理器。
+## 1. Download and configure
 
-解压后，在可执行文件旁的 `config.json` 填入 API 地址、Key 和模型 ID。默认文案语言为简体中文，推理力度留空时使用模型默认值。从源码构建时，将 `config.example.json` 复制到可执行文件旁，命名为 `config.json`。
+1. Open [GitHub Actions → Build and check](https://github.com/RongStudy/commit-draft/actions/workflows/build.yml). Open a successful run and download the archive for your system from **Artifacts**. GitHub may ask you to sign in.
+2. Extract the archive to a folder you'll keep. Keep the executable and `config.json` in that same folder.
 
-## 在 Sourcetree 中使用
+   | System | Archive | Executable |
+   | --- | --- | --- |
+   | macOS with Apple silicon | `commit-deaft-macos-arm64.tar.gz` | `ai-commit` |
+   | macOS with an Intel processor | `commit-deaft-macos-amd64.tar.gz` | `ai-commit` |
+   | Windows on ARM | `commit-deaft-windows-arm64.zip` | `ai-commit-arm64.exe` |
+   | Windows with a 64-bit Intel or AMD processor | `commit-deaft-windows-amd64.zip` | `ai-commit.exe` |
 
-在 Sourcetree 添加一条自定义操作。macOS 在 **Sourcetree → 设置 → 自定义操作**，Windows 在 **工具 → 选项 → 自定义操作**。菜单名填 **生成提交文案**，脚本选解压后的对应文件，参数留空。
+3. Open `config.json` in a text editor and enter your provider's full API endpoint, API key, and model ID. This example uses an OpenAI-compatible Responses endpoint. Change the URL and `api_type` together if your provider uses a different API. [API settings](#api-settings)
 
-| 系统 | 脚本文件 | 参数 |
-| --- | --- | --- |
-| macOS（Apple 芯片、Intel） | `ai-commit` | 留空 |
-| Windows（Intel、AMD） | `ai-commit.exe` | 留空 |
-| Windows（ARM64） | `ai-commit-arm64.exe` | 留空 |
+   ```json
+   {
+     "api_url": "https://your-api.example/v1/responses",
+     "api_type": "responses",
+     "api_key": "YOUR_API_KEY",
+     "model": "YOUR_MODEL_ID",
+     "reasoning_effort": "",
+     "language": "en",
+     "stream": false
+   }
+   ```
 
-在目标仓库窗口暂存改动后，选择 **操作 → 自定义操作 → 生成提交文案**。将剪贴板里的文案粘贴到提交框，检查后提交。首次使用可以勾选 **显示完整输出**，便于查看配置错误。出现仓库路径错误时，在参数栏试用 `--repo "$REPO"`。
+When building from source, copy `config.example.json` beside the executable as `config.json`.
 
-## 在终端独立使用
+## 2. Add the Sourcetree custom action
 
-准备好 Git 和生成文案所用的 AI API，在目标仓库运行 `git add` 暂存所需文件。将可执行文件所在目录加入 `PATH` 后，运行 `ai-commit --print`。Windows 可用 `ai-commit.exe --print` 或 `ai-commit-arm64.exe --print`。也可以直接运行可执行文件的完整路径。
+1. Open the **Custom Actions** tab. On macOS, go to **Sourcetree → Settings** (**Preferences** in some versions). On Windows, go to **Tools → Options**.
+2. Click **Add** and fill in the form.
 
-加上 `--repo <仓库路径>` 可以从其他目录运行，加上 `--language en` 可以临时生成英文文案。省略 `--print` 时，文案会复制到剪贴板。
+   | Field | What to enter |
+   | --- | --- |
+   | **Menu Caption** | `Generate commit message` |
+   | **Script to run** | Browse to the executable you extracted and select the file itself. |
+   | **Parameters** | Leave blank. |
+   | **Open in Separate Window** | Leave unchecked. |
+   | **Show Full Output** | Check this for the first run so you can see messages and errors. |
 
-## 配置示例
+3. Click **OK** to save. Close the settings window if it stays open.
 
-```json
-{
-  "api_url": "https://your-api.example/v1/responses",
-  "api_key": "填写你的 API Key",
-  "model": "填写服务商给出的模型 ID",
-  "reasoning_effort": "low",
-  "language": "zh-CN"
-}
-```
+## 3. Generate a message in Sourcetree
 
-`api_url` 填完整的请求地址。URL 以 `/responses`、`/chat/completions` 或 `/messages` 结尾时可自动识别。网关使用其他路径时，在配置里加上 `api_type`，值填 `responses`、`chat_completions` 或 `anthropic_messages`。
+1. Open your repository, go to **File Status**, and move the changes you want to commit into **Staged files**.
+2. Choose **Actions → Custom Actions → Generate commit message**. Sourcetree runs the tool in the current repository.
+3. When the output says `文案已复制到剪贴板。` (copied to clipboard), paste into the commit field with **⌘V** on macOS or **Ctrl+V** on Windows. Review the draft and click **Commit** when ready.
 
-**Claude 原生接口**用 `https://api.anthropic.com/v1/messages` 或网关提供的 Messages 地址，`model` 填对应的 Claude 模型 ID。支持 effort 的模型可按服务商文档填写 `reasoning_effort`。模型支持自适应思考时，可加 `"claude_adaptive_thinking": true`。通过 OpenAI 兼容网关使用 Claude 时，地址和模型 ID 都按网关文档填写。
+### Troubleshooting
 
-**语言**默认是 `zh-CN`。`language` 可填下表里的语言代码，也可填其他语言代码或语言名称，例如 `English` 或 `繁體中文`。想从菜单直接选语言，可以在 Sourcetree 添加另一条操作，命名为 **生成提交文案（英文）**，使用同一脚本，在参数栏填 `--language en`。
-
-| 语言 | 常用代码 |
+| What you see | What to check |
 | --- | --- |
-| 中文 | 简体 `zh-CN` / `zh-Hans`，繁体 `zh-TW` / `zh-HK` / `zh-Hant` |
-| 英语 | `en`，美式 `en-US`，英式 `en-GB` |
-| 日语、韩语 | `ja`、`ko` |
-| 东南亚 | 越南语 `vi`、泰语 `th`、印尼语 `id`、马来语 `ms`、菲律宾语 `fil` |
-| 南亚 | 印地语 `hi`、孟加拉语 `bn`、泰米尔语 `ta`、乌尔都语 `ur` |
-| 中东 | 阿拉伯语 `ar`、波斯语 `fa`、希伯来语 `he`、土耳其语 `tr` |
-| 法语、西班牙语、葡萄牙语 | `fr` / `fr-CA`，`es` / `es-ES` / `es-MX`，`pt` / `pt-BR` / `pt-PT` |
-| 西欧、北欧 | 德语 `de`、意大利语 `it`、荷兰语 `nl`、瑞典语 `sv`、丹麦语 `da`、挪威博克马尔语 `nb`、芬兰语 `fi` |
-| 中欧、东欧和南欧 | 波兰语 `pl`、捷克语 `cs`、匈牙利语 `hu`、罗马尼亚语 `ro`、希腊语 `el`、乌克兰语 `uk`、俄语 `ru` |
-| 东非 | 斯瓦希里语 `sw` |
+| `flag provided but not defined` with `--repo` in the output | Clear **Parameters**. If you enter `--repo "$REPO"`, Sourcetree may pass the flag and the expanded path as a single argument. |
+| A message saying there are no staged changes | Move the intended changes into **Staged files** in the repository window. |
+| A configuration or model error | Check that `config.json` is next to the selected executable, is valid JSON, and contains the actual model ID. |
+| An HTML response or a response-format error | Check the full API endpoint and `api_type`. If your Responses gateway requires SSE, set `"stream": true`. |
 
-**推理力度**按模型支持的值填写。工具会按接口发送对应字段：Responses 的 `reasoning.effort`、Chat Completions 的 `reasoning_effort`、Messages 的 `output_config.effort`。
+## Use from a terminal
 
-工具会把暂存差异发送到配置的 API。改动较大时使用变更统计和部分补丁。配置文件里存有 Key 时请留在本机。
+Run `git add` to stage the changes. From the repository, run `ai-commit --print` if the executable is on your `PATH`, or run it by its full path. On Windows, use `ai-commit.exe --print` or `ai-commit-arm64.exe --print`.
 
-## 可选设置
+Use `--repo "/path/to/repo"` to run from a different directory, `--language en` to override the configured language, or `--config "/path/to/config.json"` to choose a different configuration file. Omit `--print` to copy the draft to the clipboard.
 
-| 字段 | 用途 |
+## API settings
+
+Set `api_url` to the full request endpoint. CommitDraft infers the API from the URL suffix when `api_type` is omitted. For gateways with custom paths, set `api_type` explicitly.
+
+| API | `api_type` | Typical endpoint suffix | Effort field sent |
+| --- | --- | --- | --- |
+| OpenAI Responses | `responses` | `/v1/responses` | `reasoning.effort` |
+| OpenAI Chat Completions | `chat_completions` | `/v1/chat/completions` | `reasoning_effort` |
+| Anthropic Messages | `anthropic_messages` | `/v1/messages` | `output_config.effort` |
+
+For native Claude, use `https://api.anthropic.com/v1/messages` or your gateway's Messages endpoint and set the corresponding Claude model ID. Claude models exposed through an OpenAI-compatible gateway use the gateway's endpoint and model ID.
+
+| Setting | Behavior |
 | --- | --- |
-| `api_key_env` | 从 Sourcetree 进程可见的环境变量读取 API Key。可与空白的 `api_key` 一起使用。 |
-| `auth_type` | 自定义认证方式。Messages 默认发 `x-api-key`，另外两种接口默认发 `Authorization: Bearer`。网关有不同要求时可填 `bearer` 或 `x-api-key`。 |
-| `git_path` | 自定义 Git 可执行文件的绝对路径。通常可以自动找到系统 Git 或 Sourcetree 内置 Git。 |
-| `prompt_file` | 自定义提示词文件的路径，使用 UTF-8。相对路径以 `config.json` 所在目录为基准。 |
+| `language` | Defaults to `zh-CN`. Accepts a language code or name, such as `en`, `zh-TW`, `ja`, or `English`. [Common language codes](README.zh-CN.md#常用语言代码) |
+| `reasoning_effort` | Leave blank to use the model's default. Use a value your model supports. |
+| `stream` | Set to `true` for Responses gateways that require SSE. Defaults to `false`. The draft is copied or printed when the stream completes. |
+| `claude_adaptive_thinking` | Set to `true` if your Anthropic Messages model supports adaptive thinking. |
+| `api_key_env` | Name of an environment variable visible to the process. If set and populated, it supplies the API key. |
+| `auth_type` | Defaults to `x-api-key` for Anthropic Messages and `bearer` for OpenAI-compatible APIs. Set it explicitly if your gateway uses different authentication. |
+| `git_path` | Absolute path to the Git executable. CommitDraft normally finds system Git or Sourcetree's bundled Git. |
+| `prompt_file` | Path to a custom UTF-8 prompt. Relative paths are resolved from the directory containing `config.json`. |
 
-## 使用自己的提示词
+CommitDraft sends the staged diff to the configured API. For large changes, it sends the change summary and part of the patch. Keep API keys out of version control.
 
-在配置里填写 `"prompt_file": "team-prompt.txt"`，然后把该文件放到配置旁边。文件在其他目录时，也可以填写绝对路径。
+## Use your own prompt
 
-文件可读取且包含非空 UTF-8 文本时，系统提示词采用该文件的内容。配置留空、文件无法读取或内容为空时，自动使用二进制里内嵌的默认提示词。语言通过用户输入首行的 `Commit message language:` 传递，暂存差异放在 `Staged Git diff:` 标题下。自定义提示词可以按需使用这些信息。
+Set `"prompt_file": "team-prompt.txt"` and put the file beside `config.json`. An absolute path also works. CommitDraft uses the file's contents as the complete system prompt when it can read non-empty UTF-8 text. It uses its embedded Conventional Commits prompt for an empty setting or an unavailable or empty file.
 
-## 构建与代码检查
+The model receives the requested language on the `Commit message language:` line and the staged patch under the `Staged Git diff:` heading. A custom prompt can refer to those fields.
 
-GitHub Actions 在 macOS 和 Windows 上分别构建 ARM64 与 x64 版本。每个环境都会运行 Go 测试、代码检查和可执行文件的 `--help` 检查，并上传对应压缩包。
+## Build and check
 
-提示词来自 `src/prompt.txt`，Go 在构建时直接将它嵌入可执行文件。修改提示词后重新构建即可。
+GitHub Actions runs the tests, lint checks, and an executable smoke test on macOS and Windows for both ARM64 and x64. Each job uploads its archive.
 
-本地使用 Go 1.26 和 golangci-lint v2.15.0，在 `src` 目录运行以下命令。
+Go embeds `src/prompt.txt` in the executable. Rebuild after editing the default prompt. From the `src` directory, use Go 1.26 and golangci-lint v2.15.0.
 
 ```sh
 golangci-lint fmt
@@ -91,4 +112,4 @@ go test ./...
 go build -o ai-commit .
 ```
 
-Windows 构建时将输出文件名改为 `ai-commit.exe`。`fmt` 使用 goimports 写回格式，CI 用同一配置检查代码和导入格式。
+On Windows, use `go build -o ai-commit.exe .`. The formatter uses goimports, and CI checks imports with the same configuration.
