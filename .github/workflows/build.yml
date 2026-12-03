@@ -43,7 +43,7 @@ jobs:
             extension: zip
     env:
       CGO_ENABLED: '0'
-      ARCHIVE: sourcetree-ai-commit-${{ matrix.platform }}-${{ matrix.goarch }}.${{ matrix.extension }}
+      ARCHIVE: commit-deaft-${{ matrix.platform }}-${{ matrix.goarch }}.${{ matrix.extension }}
     defaults:
       run:
         working-directory: src
